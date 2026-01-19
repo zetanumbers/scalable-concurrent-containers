@@ -19,7 +19,7 @@ use crate::exit_guard::ExitGuard;
 /// Internal node.
 ///
 /// The layout of an internal node: `|ptr(children)/max(child keys)|...|ptr(children)|`.
-pub struct InternalNode<K, V> {
+pub(super) struct InternalNode<K, V> {
     /// Children of the [`InternalNode`].
     pub(super) children: Leaf<K, AtomicShared<Node<K, V>>>,
     /// A child [`Node`] that has no upper key bound.
@@ -572,7 +572,7 @@ where
         &self,
         entry: (K, V),
         full_node_key: Option<&K>,
-        full_node_ptr: Ptr<Node<K, V>>,
+        full_node_ptr: Ptr<'_, Node<K, V>>,
         full_node: &AtomicShared<Node<K, V>>,
         root_split: bool,
         async_wait: &mut W,

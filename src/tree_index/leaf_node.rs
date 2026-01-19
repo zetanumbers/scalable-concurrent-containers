@@ -16,12 +16,12 @@ use crate::async_helper::TryWait;
 use crate::exit_guard::ExitGuard;
 
 /// [`Tag::First`] indicates that the corresponding node has retired.
-pub const RETIRED: Tag = Tag::First;
+pub(super) const RETIRED: Tag = Tag::First;
 
 /// [`LeafNode`] contains a list of instances of `K, V` [`Leaf`].
 ///
 /// The layout of a leaf node: `|ptr(entry array)/max(child keys)|...|ptr(entry array)|`
-pub struct LeafNode<K, V> {
+pub(super) struct LeafNode<K, V> {
     /// Children of the [`LeafNode`].
     pub(super) children: Leaf<K, AtomicShared<Leaf<K, V>>>,
     /// A child [`Leaf`] that has no upper key bound.
@@ -772,7 +772,7 @@ where
         &self,
         entry: (K, V),
         full_leaf_key: Option<&K>,
-        full_leaf_ptr: Ptr<Leaf<K, V>>,
+        full_leaf_ptr: Ptr<'_, Leaf<K, V>>,
         full_leaf: &AtomicShared<Leaf<K, V>>,
         async_wait: &mut W,
         guard: &Guard,

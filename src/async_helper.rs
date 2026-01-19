@@ -83,7 +83,7 @@ unsafe impl Sync for AsyncGuard {}
 impl AsyncWait {
     /// Awaits the [`Lock`] to be available.
     #[inline]
-    pub async fn wait(self: &mut Pin<&mut Self>) {
+    pub(crate) async fn wait(self: &mut Pin<&mut Self>) {
         let this = unsafe { ptr::read(self) };
         let mut pinned_pager = unsafe { Pin::new_unchecked(&mut this.get_unchecked_mut().pager) };
         let _result = pinned_pager.poll_async().await;
@@ -106,7 +106,7 @@ impl TryWait for Pin<&mut AsyncWait> {
     fn try_wait(&mut self, lock: &Lock) {
         let this = unsafe { ptr::read(self) };
         let mut pinned_pager = unsafe {
-            let pager_ref = std::mem::transmute::<&mut Pager<'static, Lock>, &mut Pager<Lock>>(
+            let pager_ref = std::mem::transmute::<&mut Pager<'static, Lock>, &mut Pager<'_, Lock>>(
                 &mut this.get_unchecked_mut().pager,
             );
             Pin::new_unchecked(pager_ref)

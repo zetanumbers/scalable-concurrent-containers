@@ -12,7 +12,7 @@ use crate::async_helper::TryWait;
 use crate::exit_guard::ExitGuard;
 
 /// [`Node`] is either [`Self::Internal`] or [`Self::Leaf`].
-pub enum Node<K, V> {
+pub(super) enum Node<K, V> {
     /// Internal node.
     Internal(InternalNode<K, V>),
     /// Leaf node.
@@ -195,7 +195,7 @@ where
     /// Splits the current root node.
     #[inline]
     pub(super) fn split_root(
-        root_ptr: Ptr<Node<K, V>>,
+        root_ptr: Ptr<'_, Node<K, V>>,
         root: &AtomicShared<Node<K, V>>,
         mut key: K,
         mut val: V,

@@ -11,7 +11,7 @@ use super::bucket::{BUCKET_LEN, Bucket, DataBlock, INDEX, LruList};
 use crate::exit_guard::ExitGuard;
 
 /// [`BucketArray`] is a special purpose array to manage [`Bucket`] and [`DataBlock`].
-pub struct BucketArray<K, V, L: LruList, const TYPE: char> {
+pub(crate) struct BucketArray<K, V, L: LruList, const TYPE: char> {
     buckets: NonNull<Bucket<K, V, L, TYPE>>,
     data_blocks: NonNull<DataBlock<K, V, BUCKET_LEN>>,
     array_len: usize,

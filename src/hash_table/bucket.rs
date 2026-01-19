@@ -16,7 +16,7 @@ use crate::async_helper::AsyncGuard;
 /// In case the fixed-size entry array overflows, additional entries can be stored in a linked list
 /// of [`LinkedBucket`].
 #[repr(align(64))]
-pub struct Bucket<K, V, L: LruList, const TYPE: char> {
+pub(crate) struct Bucket<K, V, L: LruList, const TYPE: char> {
     /// Number of entries in the [`Bucket`].
     len: AtomicUsize,
     /// Reader-writer lock.
@@ -28,32 +28,32 @@ pub struct Bucket<K, V, L: LruList, const TYPE: char> {
 }
 
 /// The type of [`Bucket`] that only allows sequential access to it.
-pub const MAP: char = 'S';
+pub(crate) const MAP: char = 'S';
 
 /// The type of [`Bucket`] that allows lock-free read access.
-pub const INDEX: char = 'O';
+pub(crate) const INDEX: char = 'O';
 
 /// The type of [`Bucket`] that acts as an LRU cache.
-pub const CACHE: char = 'C';
+pub(crate) const CACHE: char = 'C';
 
 /// The size of the fixed-size entry array in a [`Bucket`].
-pub const BUCKET_LEN: usize = u32::BITS as usize;
+pub(crate) const BUCKET_LEN: usize = u32::BITS as usize;
 
 /// [`DataBlock`] is a type alias of a raw memory chunk of entries.
-pub struct DataBlock<K, V, const LEN: usize>([UnsafeCell<MaybeUninit<(K, V)>>; LEN]);
+pub(crate) struct DataBlock<K, V, const LEN: usize>([UnsafeCell<MaybeUninit<(K, V)>>; LEN]);
 
 /// [`Writer`] holds an exclusive lock on a [`Bucket`].
-pub struct Writer<K, V, L: LruList, const TYPE: char> {
+pub(crate) struct Writer<K, V, L: LruList, const TYPE: char> {
     bucket_ptr: NonNull<Bucket<K, V, L, TYPE>>,
 }
 
 /// [`Reader`] holds a shared lock on a [`Bucket`].
-pub struct Reader<K, V, L: LruList, const TYPE: char> {
+pub(crate) struct Reader<K, V, L: LruList, const TYPE: char> {
     bucket_ptr: NonNull<Bucket<K, V, L, TYPE>>,
 }
 
 /// [`EntryPtr`] points to an entry slot in a [`Bucket`].
-pub struct EntryPtr<K, V, const TYPE: char> {
+pub(crate) struct EntryPtr<K, V, const TYPE: char> {
     /// Pointer to a [`LinkedBucket`].
     link_ptr: *const LinkedBucket<K, V>,
     /// Index of the entry.
@@ -61,7 +61,7 @@ pub struct EntryPtr<K, V, const TYPE: char> {
 }
 
 /// Doubly-linked list interfaces to efficiently manage least-recently-used entries.
-pub trait LruList: 'static + Default {
+pub(crate) trait LruList: 'static + Default {
     /// Evicts an entry.
     #[inline]
     fn evict(&self, _tail: u32) -> Option<(u8, u32)> {
@@ -83,7 +83,7 @@ pub trait LruList: 'static + Default {
 
 /// [`DoublyLinkedList`] is an array of `(u8, u8)` implementing [`LruList`].
 #[derive(Default)]
-pub struct DoublyLinkedList([UnsafeCell<(u8, u8)>; BUCKET_LEN]);
+pub(crate) struct DoublyLinkedList([UnsafeCell<(u8, u8)>; BUCKET_LEN]);
 
 /// [`Metadata`] is a collection of metadata fields of [`Bucket`] and [`LinkedBucket`].
 struct Metadata<K, V, const LEN: usize> {
@@ -597,6 +597,47 @@ impl<K: Eq, V, L: LruList, const TYPE: char> Bucket<K, V, L, TYPE> {
         None
     }
 
+    #[inline]
+    pub(super) fn search_entry_custom<'g, Q, F>(
+        &self,
+        data_block: NonNull<DataBlock<K, V, BUCKET_LEN>>,
+        key: &Q,
+        hash: u64,
+        eq: F,
+    ) -> Option<&'g (K, V)>
+    where
+        Q: ?Sized,
+        F: Fn(&Q, &K) -> bool,
+    {
+        if self.len() != 0 {
+            let partial_hash = Self::partial_hash(hash);
+            if let Some((entry, _)) = Self::search_data_block_custom(
+                &self.metadata,
+                data_block_ref(data_block),
+                key,
+                partial_hash,
+                &eq,
+            ) {
+                return Some(entry);
+            }
+
+            let mut link_ptr = self.metadata.load_link();
+            while let Some(link) = link_ref(link_ptr) {
+                if let Some((entry, _)) = Self::search_data_block_custom(
+                    &link.metadata,
+                    &link.data_block,
+                    key,
+                    partial_hash,
+                    &eq,
+                ) {
+                    return Some(entry);
+                }
+                link_ptr = link.metadata.load_link();
+            }
+        }
+        None
+    }
+
     /// Gets an [`EntryPtr`] pointing to the slot containing the key.
     ///
     /// Returns an invalid [`EntryPtr`] if the key is not present.
@@ -665,6 +706,41 @@ impl<K: Eq, V, L: LruList, const TYPE: char> Bucket<K, V, L, TYPE> {
         while index != u32::BITS {
             let entry = unsafe { &*data_block.entry_ptr(index) };
             if key.equivalent(&entry.0) {
+                return Some((entry, index));
+            }
+            bitmap -= 1_u32 << index;
+            index = bitmap.trailing_zeros();
+        }
+
+        None
+    }
+
+    #[inline]
+    fn search_data_block_custom<'g, Q, F, const LEN: usize>(
+        metadata: &Metadata<K, V, LEN>,
+        data_block: &'g DataBlock<K, V, LEN>,
+        key: &Q,
+        partial_hash: u8,
+        eq: F,
+    ) -> Option<(&'g (K, V), u32)>
+    where
+        Q: ?Sized,
+        F: Fn(&Q, &K) -> bool,
+    {
+        let mut bitmap = metadata.bitmap::<TYPE>();
+
+        // Expect that the loop is vectorized by the compiler (https://godbolt.org/z/bcWYsaPbY).
+        let partial_hash_array = unsafe { &*metadata.partial_hash_array.get() };
+        (0..LEN).for_each(|i| {
+            if partial_hash_array[i] != partial_hash {
+                bitmap &= !(1_u32 << i);
+            }
+        });
+
+        let mut index = bitmap.trailing_zeros();
+        while index != u32::BITS {
+            let entry = unsafe { &*data_block.entry_ptr(index) };
+            if eq(&key, &entry.0) {
                 return Some((entry, index));
             }
             bitmap -= 1_u32 << index;

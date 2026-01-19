@@ -1,5 +1,5 @@
-pub mod bucket;
-pub mod bucket_array;
+pub(crate) mod bucket;
+pub(crate) mod bucket_array;
 
 use std::hash::{BuildHasher, Hash};
 use std::mem::forget;
@@ -31,7 +31,7 @@ where
     #[inline]
     fn hash<Q>(&self, key: &Q) -> u64
     where
-        Q: Equivalent<K> + Hash + ?Sized,
+        Q: Hash + ?Sized,
     {
         self.hasher().hash_one(key)
     }
@@ -319,6 +319,37 @@ where
             let bucket = current_array.bucket(index);
             if let Some(reader) = Reader::lock_sync(bucket) {
                 if let Some(entry) = reader.search_entry(current_array.data_block(index), key, hash)
+                {
+                    return Some(f(&entry.0, &entry.1));
+                }
+                break;
+            }
+        }
+        None
+    }
+
+    /// Reads an entry synchronously from the [`HashTable`] with a shared lock acquired on the
+    /// bucket.
+    #[inline]
+    fn reader_custom_sync<Q, R, F, G>(&self, key: &Q, f: F, eq: G) -> Option<R>
+    where
+        Q: Hash + ?Sized,
+        F: FnOnce(&K, &V) -> R,
+        G: Fn(&Q, &K) -> bool,
+    {
+        let hash = self.hash(key);
+        let guard = Guard::new();
+        while let Some(current_array) = self.bucket_array(&guard) {
+            let index = current_array.bucket_index(hash);
+            if let Some(old_array) = current_array.linked_array(&guard) {
+                self.incremental_rehash_sync::<false>(current_array, &guard);
+                self.dedup_bucket_sync::<false>(current_array, old_array, index);
+            }
+
+            let bucket = current_array.bucket(index);
+            if let Some(reader) = Reader::lock_sync(bucket) {
+                if let Some(entry) =
+                    reader.search_entry_custom(current_array.data_block(index), key, hash, eq)
                 {
                     return Some(f(&entry.0, &entry.1));
                 }

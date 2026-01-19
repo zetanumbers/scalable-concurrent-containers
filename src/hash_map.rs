@@ -572,6 +572,70 @@ where
         }
     }
 
+    /// [`HashMap::insert_sync`] but lazy.
+    #[inline]
+    pub fn insert_sync_lazy_ref<Q, F>(&self, key: &Q, make: F) -> (bool, OccupiedEntry<'_, K, V, H>)
+    where
+        Q: Equivalent<K> + Hash + ?Sized,
+        F: FnOnce() -> (K, V),
+    {
+        let hash = self.hash(key);
+        let locked_bucket = self.writer_sync(hash);
+        let entry_ptr = locked_bucket.search(key, hash);
+        if entry_ptr.is_valid() {
+            (
+                false,
+                OccupiedEntry {
+                    hashmap: self,
+                    locked_bucket,
+                    entry_ptr,
+                },
+            )
+        } else {
+            let entry_ptr = locked_bucket.insert(hash, make());
+            (
+                true,
+                OccupiedEntry {
+                    hashmap: self,
+                    locked_bucket,
+                    entry_ptr,
+                },
+            )
+        }
+    }
+
+    /// [`HashMap::insert_sync`] but lazy.
+    #[inline]
+    pub fn insert_sync_lazy<Q, F>(&self, key: Q, make: F) -> (bool, OccupiedEntry<'_, K, V, H>)
+    where
+        Q: Equivalent<K> + Hash,
+        F: FnOnce(Q) -> (K, V),
+    {
+        let hash = self.hash(&key);
+        let locked_bucket = self.writer_sync(hash);
+        let entry_ptr = locked_bucket.search(&key, hash);
+        if entry_ptr.is_valid() {
+            (
+                false,
+                OccupiedEntry {
+                    hashmap: self,
+                    locked_bucket,
+                    entry_ptr,
+                },
+            )
+        } else {
+            let entry_ptr = locked_bucket.insert(hash, make(key));
+            (
+                true,
+                OccupiedEntry {
+                    hashmap: self,
+                    locked_bucket,
+                    entry_ptr,
+                },
+            )
+        }
+    }
+
     /// Upserts a key-value pair into the [`HashMap`].
     ///
     /// Returns the old value if the [`HashMap`] has this key present, or returns `None`.
@@ -1096,6 +1160,16 @@ where
         Q: Equivalent<K> + Hash + ?Sized,
     {
         self.read_sync(key, |_, _| ()).is_some()
+    }
+
+    /// TODO
+    #[inline]
+    pub fn contains_custom_sync<Q, F>(&self, key: &Q, eq: F) -> bool
+    where
+        Q: Hash + ?Sized,
+        F: Fn(&Q, &K) -> bool,
+    {
+        self.reader_custom_sync(key, |_, _| (), eq).is_some()
     }
 
     /// Iterates over entries asynchronously for reading.

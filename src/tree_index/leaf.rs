@@ -19,7 +19,7 @@ use loom::sync::atomic::AtomicUsize;
 ///
 /// A constructed key-value pair entry is never dropped until the entire [`Leaf`] instance is
 /// dropped.
-pub struct Leaf<K, V> {
+pub(super) struct Leaf<K, V> {
     /// The metadata containing information about the [`Leaf`] and individual entries.
     ///
     /// The state of each entry is as follows.
@@ -38,13 +38,13 @@ pub struct Leaf<K, V> {
 
 /// The number of entries and number of state bits per entry.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Dimension {
+pub(super) struct Dimension {
     pub num_entries: usize,
     pub num_bits_per_entry: usize,
 }
 
 /// The result of insertion.
-pub enum InsertResult<K, V> {
+pub(super) enum InsertResult<K, V> {
     /// Insertion succeeded.
     Success,
     /// Duplicate key found.
@@ -65,7 +65,7 @@ pub enum InsertResult<K, V> {
 
 /// The result of removal.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum RemoveResult {
+pub(super) enum RemoveResult {
     /// Remove succeeded.
     Success,
     /// Remove succeeded and cleanup required.
@@ -849,7 +849,7 @@ impl Dimension {
 /// * `Eq3 = Ceil(Log2(M + 2)) * M + 2 <= U`: derived from `Eq1` and `Eq2`.
 ///
 /// Therefore, when `U = 64 => M = 14 / B = 4`, and `U = 32 => M = 7 / B = 4`.
-pub const DIMENSION: Dimension = match usize::BITS / 8 {
+pub(super) const DIMENSION: Dimension = match usize::BITS / 8 {
     1 => Dimension {
         num_entries: 2,
         num_bits_per_entry: 2,
@@ -873,13 +873,13 @@ pub const DIMENSION: Dimension = match usize::BITS / 8 {
 };
 
 /// Each constructed entry in an `EntryArray` is never dropped until the [`Leaf`] is dropped.
-pub type EntryArray<K, V> = (
+pub(crate) type EntryArray<K, V> = (
     [MaybeUninit<K>; DIMENSION.num_entries],
     [MaybeUninit<V>; DIMENSION.num_entries],
 );
 
 /// Leaf scanner.
-pub struct Scanner<'l, K, V> {
+pub(crate) struct Scanner<'l, K, V> {
     leaf: &'l Leaf<K, V>,
     metadata: usize,
     entry_index: usize,

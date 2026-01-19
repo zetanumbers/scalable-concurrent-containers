@@ -1019,7 +1019,7 @@ where
     }
 
     #[inline]
-    fn set_check_upper_bound(&mut self, scanner: &Scanner<K, V>) {
+    fn set_check_upper_bound(&mut self, scanner: &Scanner<'_, K, V>) {
         self.check_upper_bound = match self.bounds.end_bound() {
             Excluded(key) => scanner
                 .max_key()
