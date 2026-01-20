@@ -260,6 +260,55 @@ where
         None
     }
 
+    /// Reads an entry synchronously from the [`HashTable`] with a shared lock acquired on the
+    /// bucket.
+    #[inline]
+    fn peek_entry_custom<'g, Q>(
+        &self,
+        key: &Q,
+        guard: &'g Guard,
+        eq: impl Fn(&Q, &K) -> bool,
+    ) -> Option<&'g (K, V)>
+    where
+        Q: Hash + ?Sized,
+    {
+        debug_assert_eq!(TYPE, INDEX);
+
+        let hash = self.hash(key);
+        let mut current_array_ptr = self.bucket_array_var().load(Acquire, guard);
+        while let Some(current_array) = unsafe { current_array_ptr.as_ref_unchecked() } {
+            if let Some(old_array) = current_array.linked_array(guard) {
+                self.incremental_rehash_sync::<true>(current_array, guard);
+                let index = old_array.bucket_index(hash);
+                if let Some(entry) = old_array.bucket(index).search_entry_custom(
+                    old_array.data_block(index),
+                    key,
+                    hash,
+                    &eq,
+                ) {
+                    return Some(entry);
+                }
+            }
+
+            let index = current_array.bucket_index(hash);
+            if let Some(entry) = current_array.bucket(index).search_entry_custom(
+                current_array.data_block(index),
+                key,
+                hash,
+                &eq,
+            ) {
+                return Some(entry);
+            }
+
+            let new_current_array_ptr = self.bucket_array_var().load(Acquire, guard);
+            if current_array_ptr == new_current_array_ptr {
+                break;
+            }
+            current_array_ptr = new_current_array_ptr;
+        }
+        None
+    }
+
     /// Reads an entry asynchronously from the [`HashTable`] with a shared lock acquired on the
     /// bucket.
     #[inline]
@@ -319,37 +368,6 @@ where
             let bucket = current_array.bucket(index);
             if let Some(reader) = Reader::lock_sync(bucket) {
                 if let Some(entry) = reader.search_entry(current_array.data_block(index), key, hash)
-                {
-                    return Some(f(&entry.0, &entry.1));
-                }
-                break;
-            }
-        }
-        None
-    }
-
-    /// Reads an entry synchronously from the [`HashTable`] with a shared lock acquired on the
-    /// bucket.
-    #[inline]
-    fn reader_custom_sync<Q, R, F, G>(&self, key: &Q, f: F, eq: G) -> Option<R>
-    where
-        Q: Hash + ?Sized,
-        F: FnOnce(&K, &V) -> R,
-        G: Fn(&Q, &K) -> bool,
-    {
-        let hash = self.hash(key);
-        let guard = Guard::new();
-        while let Some(current_array) = self.bucket_array(&guard) {
-            let index = current_array.bucket_index(hash);
-            if let Some(old_array) = current_array.linked_array(&guard) {
-                self.incremental_rehash_sync::<false>(current_array, &guard);
-                self.dedup_bucket_sync::<false>(current_array, old_array, index);
-            }
-
-            let bucket = current_array.bucket(index);
-            if let Some(reader) = Reader::lock_sync(bucket) {
-                if let Some(entry) =
-                    reader.search_entry_custom(current_array.data_block(index), key, hash, eq)
                 {
                     return Some(f(&entry.0, &entry.1));
                 }

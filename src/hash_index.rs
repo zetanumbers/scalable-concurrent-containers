@@ -552,6 +552,72 @@ where
         }
     }
 
+    /// [`HashMap::insert_sync`] but lazy.
+    #[inline]
+    pub fn insert_sync_lazy_ref<Q, F>(&self, key: &Q, make: F) -> (bool, OccupiedEntry<'_, K, V, H>)
+    where
+        Q: Equivalent<K> + Hash + ?Sized,
+        F: FnOnce() -> (K, V),
+    {
+        self.reclaim_memory();
+        let hash = self.hash(key);
+        let locked_bucket = self.writer_sync(hash);
+        let entry_ptr = locked_bucket.search(key, hash);
+        if entry_ptr.is_valid() {
+            (
+                false,
+                OccupiedEntry {
+                    hashindex: self,
+                    locked_bucket,
+                    entry_ptr,
+                },
+            )
+        } else {
+            let entry_ptr = locked_bucket.insert(hash, make());
+            (
+                true,
+                OccupiedEntry {
+                    hashindex: self,
+                    locked_bucket,
+                    entry_ptr,
+                },
+            )
+        }
+    }
+
+    /// [`HashMap::insert_sync`] but lazy.
+    #[inline]
+    pub fn insert_sync_lazy<Q, F>(&self, key: Q, make: F) -> (bool, OccupiedEntry<'_, K, V, H>)
+    where
+        Q: Equivalent<K> + Hash,
+        F: FnOnce(Q) -> (K, V),
+    {
+        self.reclaim_memory();
+        let hash = self.hash(&key);
+        let locked_bucket = self.writer_sync(hash);
+        let entry_ptr = locked_bucket.search(&key, hash);
+        if entry_ptr.is_valid() {
+            (
+                false,
+                OccupiedEntry {
+                    hashindex: self,
+                    locked_bucket,
+                    entry_ptr,
+                },
+            )
+        } else {
+            let entry_ptr = locked_bucket.insert(hash, make(key));
+            (
+                true,
+                OccupiedEntry {
+                    hashindex: self,
+                    locked_bucket,
+                    entry_ptr,
+                },
+            )
+        }
+    }
+
     /// Removes a key-value pair if the key exists.
     ///
     /// Returns `false` if the key does not exist.
@@ -843,6 +909,18 @@ where
         Q: Equivalent<K> + Hash + ?Sized,
     {
         self.peek_with(key, |_, _| ()).is_some()
+    }
+
+    /// TODO
+    #[inline]
+    pub fn contains_custom<Q, F>(&self, key: &Q, eq: F) -> bool
+    where
+        Q: Hash + ?Sized,
+        F: Fn(&Q, &K) -> bool,
+    {
+        self.reclaim_memory();
+        let guard = Guard::new();
+        self.peek_entry_custom(key, &guard, eq).is_some()
     }
 
     /// Iterates over entries asynchronously for reading.
